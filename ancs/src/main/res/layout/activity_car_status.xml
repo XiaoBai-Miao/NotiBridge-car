@@ -32,6 +32,17 @@
             android:textSize="19sp"
             android:lineSpacingExtra="6dp" />
 
+        <CheckBox
+            android:id="@+id/force_audio_switch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="60dp"
+            android:paddingRight="16dp"
+            android:text="强制只连正在播放音频的蓝牙设备\n（绝不回退 BLE 备用地址，避免音乐无声）"
+            android:textColor="#FFFFFFFF"
+            android:textSize="18sp" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -33,6 +33,8 @@ public class Constants {
     public static final String PREFS_NAME = "AncsReaderPrefs";
     public static final String PREF_LAST_DEVICE_ADDRESS = "last_device_address";
     public static final String PREF_API_KEY = "api_key";
+    /** Force ANCS LE connection to use the address that is currently playing audio. */
+    public static final String PREF_FORCE_AUDIO_DEVICE = "force_audio_device";
     public static final String NOTIFY_BASE_URL = "https://api.day.app/";
 
     // Notification Channel for Foreground Service

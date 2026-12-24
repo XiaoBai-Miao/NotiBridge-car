@@ -59,6 +59,16 @@ public class LeService extends Service {
     /** Set by CarStatusActivity when the user deliberately stops the service. */
     private static volatile boolean sExplicitStop = false;
 
+    public static boolean isForceAudioDevice(Context context) {
+        return context.getSharedPreferences(Constants.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(Constants.PREF_FORCE_AUDIO_DEVICE, false);
+    }
+
+    public static void setForceAudioDevice(Context context, boolean enabled) {
+        context.getSharedPreferences(Constants.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(Constants.PREF_FORCE_AUDIO_DEVICE, enabled).apply();
+    }
+
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private int mReconnectAttempt = 0;
     private volatile boolean mConnecting = false;
@@ -259,6 +269,23 @@ public class LeService extends Service {
                 }
             } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                 // iPhone just paired/connected over BR/EDR -> ANCS LE link can now come up
+                if (isForceAudioDevice(LeService.this)) {
+                    String audioAddr = findConnectedAudioDeviceAddress();
+                    if (audioAddr != null && !audioAddr.equalsIgnoreCase(mLastGattDeviceAddress)) {
+                        Log.d(TAG, "Force-audio mode: audio device changed to " + audioAddr + ", reconnecting ANCS");
+                        mHandler.removeCallbacks(mReconnectRunnable);
+                        if (mConnectedGatt != null) {
+                            try { mConnectedGatt.close(); } catch (Exception ignored) { }
+                            mConnectedGatt = null;
+                        }
+                        isAncsReady = false;
+                        mConnecting = false;
+                        if (mBluetoothAdapter != null) {
+                            connectGattLe(mBluetoothAdapter.getRemoteDevice(audioAddr));
+                        }
+                        return;
+                    }
+                }
                 scheduleReconnect(2000L);
             }
         }
@@ -321,7 +348,15 @@ public class LeService extends Service {
                 String audioAddress = findConnectedAudioDeviceAddress();
                 String targetAddress = lastDevice;
                 mFallbackAncsAddress = null;
-                if (audioAddress != null && !audioAddress.equalsIgnoreCase(lastDevice)) {
+                boolean forceAudio = isForceAudioDevice(LeService.this);
+                if (forceAudio) {
+                    if (audioAddress == null) {
+                        Log.d(TAG, "Force-audio mode: no A2DP/HEADSET device connected, waiting");
+                        scheduleReconnect(nextBackoff());
+                        return;
+                    }
+                    targetAddress = audioAddress;
+                } else if (audioAddress != null && !audioAddress.equalsIgnoreCase(lastDevice)) {
                     targetAddress = audioAddress;
                     mFallbackAncsAddress = lastDevice;
                 }
@@ -505,7 +540,17 @@ public class LeService extends Service {
             String audioAddress = findConnectedAudioDeviceAddress();
             String primaryAddress = deviceAddress;
             mFallbackAncsAddress = null;
-            if (audioAddress != null && !audioAddress.equalsIgnoreCase(deviceAddress)) {
+            boolean forceAudio = isForceAudioDevice(LeService.this);
+            if (forceAudio) {
+                if (audioAddress == null) {
+                    Log.w(TAG, "Force-audio mode: no audio device connected, refusing to connect ANCS");
+                    mStateIntent.putExtra("state", Constants.DISCONNECTED);
+                    mLocalBroadcastManager.sendBroadcast(mStateIntent);
+                    return;
+                }
+                primaryAddress = audioAddress;
+                Log.d(TAG, "Force-audio mode: ANCS locked to audio device " + audioAddress);
+            } else if (audioAddress != null && !audioAddress.equalsIgnoreCase(deviceAddress)) {
                 primaryAddress = audioAddress;
                 mFallbackAncsAddress = deviceAddress;
                 Log.d(TAG, "Using audio device address for ANCS: " + audioAddress
@@ -736,7 +781,8 @@ public class LeService extends Service {
                 // If we tried the audio device's address first and it failed,
                 // retry once on the originally selected BLE address.
                 String fallback = mFallbackAncsAddress;
-                if (status != BluetoothGatt.GATT_SUCCESS && fallback != null) {
+                if (!isForceAudioDevice(LeService.this)
+                        && status != BluetoothGatt.GATT_SUCCESS && fallback != null) {
                     mFallbackAncsAddress = null;
                     Log.d(TAG, "ANCS on audio address failed (status=" + status
                             + "), falling back to " + fallback);

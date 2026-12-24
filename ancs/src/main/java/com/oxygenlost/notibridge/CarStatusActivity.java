@@ -3,7 +3,9 @@ package com.oxygenlost.notibridge;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -19,6 +21,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,6 +42,7 @@ public class CarStatusActivity extends AppCompatActivity {
     private static final int REQ_PERMISSIONS = 4101;
 
     private TextView mSummary;
+    private CheckBox mForceAudioSwitch;
     private LinearLayout mRowOverlay, mRowBattery, mRowAutostart, mRowBluetooth, mRowNotification;
     private boolean mAncsConnected = false;
 
@@ -59,6 +63,16 @@ public class CarStatusActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_car_status);
         mSummary = findViewById(R.id.status_summary);
+        mForceAudioSwitch = findViewById(R.id.force_audio_switch);
+        mForceAudioSwitch.setChecked(LeService.isForceAudioDevice(this));
+        mForceAudioSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            LeService.setForceAudioDevice(CarStatusActivity.this, isChecked);
+            Toast.makeText(CarStatusActivity.this,
+                    isChecked ? "已开启：ANCS 只使用音频蓝牙设备" : "已关闭：允许回退到 BLE 地址",
+                    Toast.LENGTH_SHORT).show();
+            LeService.requestReconnect(CarStatusActivity.this);
+            refresh();
+        });
         mRowOverlay = findViewById(R.id.row_overlay);
         mRowBattery = findViewById(R.id.row_battery);
         mRowAutostart = findViewById(R.id.row_autostart);
@@ -129,6 +143,10 @@ public class CarStatusActivity extends AppCompatActivity {
                 + "蓝牙开关：" + (btOn ? "✅ 已开启" : "❌ 未开启") + "\n"
                 + "ANCS 连接：" + (mAncsConnected ? "✅ 已连接 iPhone" : "⏳ 等待 iPhone") + "\n"
                 + "上次设备：" + (lastDevice == null || lastDevice.isEmpty() ? "（尚未配对）" : lastDevice));
+        String audioAddr = getConnectedAudioAddress();
+        mSummary.setText(mSummary.getText().toString()
+                + "\n音频蓝牙：" + (audioAddr == null ? "（未连接 A2DP/通话设备）" : audioAddr)
+                + "\n强制音频模式：" + (LeService.isForceAudioDevice(this) ? "✅ 已开启" : "关闭（允许 BLE 回退）"));
 
         setupRow(mRowOverlay, "悬浮窗权限",
                 Settings.canDrawOverlays(this),
@@ -277,6 +295,22 @@ public class CarStatusActivity extends AppCompatActivity {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private String getConnectedAudioAddress() {
+        try {
+            BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            if (bm == null) return null;
+            int[] profiles = {BluetoothProfile.A2DP, BluetoothProfile.HEADSET};
+            for (int profile : profiles) {
+                List<BluetoothDevice> list = bm.getConnectedDevices(profile);
+                if (list != null && !list.isEmpty() && list.get(0) != null) {
+                    return list.get(0).getAddress();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private void toast(String msg) {
