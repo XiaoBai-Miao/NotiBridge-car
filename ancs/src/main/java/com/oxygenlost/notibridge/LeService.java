@@ -92,6 +92,8 @@ public class LeService extends Service {
     // Last GATT connection status reported by the stack (0 = success, 133 = timeout/occupied)
     private volatile int mLastGattStatus = 0;
     private volatile String mLastGattDeviceAddress = null;
+    /** If ANCS was routed to the BLE identity, fall back to the originally selected address. */
+    private volatile String mFallbackAncsAddress = null;
 
     //device scan callback interface
     public interface OnDeviceScannedListener {
@@ -316,7 +318,16 @@ public class LeService extends Service {
                     return;
                 }
                 Log.d(TAG, "Reconnect attempt " + (mReconnectAttempt + 1) + " to " + lastDevice);
-                BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(lastDevice);
+                String audioAddress = findConnectedAudioDeviceAddress();
+                String targetAddress = lastDevice;
+                mFallbackAncsAddress = null;
+                if (audioAddress != null && !audioAddress.equalsIgnoreCase(lastDevice)) {
+                    targetAddress = audioAddress;
+                    mFallbackAncsAddress = lastDevice;
+                }
+                Log.d(TAG, "ANCS target: " + targetAddress
+                        + (mFallbackAncsAddress != null ? " (fallback " + mFallbackAncsAddress + ")" : ""));
+                BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(targetAddress);
                 if (device != null) {
                     connectGattLe(device);
                 }
@@ -332,6 +343,25 @@ public class LeService extends Service {
         long delay = RECONNECT_DELAYS[Math.min(mReconnectAttempt, RECONNECT_DELAYS.length - 1)];
         mReconnectAttempt++;
         return delay;
+    }
+
+    /** Return the MAC of the phone currently streaming audio / HFP to this head unit. */
+    private String findConnectedAudioDeviceAddress() {
+        try {
+            BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            if (bm == null) return null;
+            int[] profiles = {BluetoothProfile.A2DP, BluetoothProfile.HEADSET};
+            for (int profile : profiles) {
+                List<BluetoothDevice> list = bm.getConnectedDevices(profile);
+                if (list != null && !list.isEmpty() && list.get(0) != null) {
+                    String addr = list.get(0).getAddress();
+                    if (addr != null && !addr.isEmpty()) return addr;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "findConnectedAudioDeviceAddress failed: " + e.getMessage());
+        }
+        return null;
     }
 
     private Notification buildForegroundNotification() {
@@ -466,14 +496,30 @@ public class LeService extends Service {
                 mBluetoothLeScanner.stopScan(mScanCallback);
             }
 
-            BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(deviceAddress);
+            // Car head units are dual-mode (BR/EDR for music + BLE for ANCS).
+            // If the user selected a BLE address that differs from the currently
+            // connected A2DP/HFP device, iOS sees TWO "UNI-Z" entries and its
+            // audio route can go silent whenever ANCS is connected. Prefer the
+            // audio device's address for TRANSPORT_LE so ANCS and music share
+            // one identity on the iPhone; keep the original address as fallback.
+            String audioAddress = findConnectedAudioDeviceAddress();
+            String primaryAddress = deviceAddress;
+            mFallbackAncsAddress = null;
+            if (audioAddress != null && !audioAddress.equalsIgnoreCase(deviceAddress)) {
+                primaryAddress = audioAddress;
+                mFallbackAncsAddress = deviceAddress;
+                Log.d(TAG, "Using audio device address for ANCS: " + audioAddress
+                        + " (fallback " + deviceAddress + ")");
+            }
+
+            BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(primaryAddress);
             if (device != null) {
                 //已经绑定，该设备在绑定的设备名单里面
                 if (mBluetoothAdapter.getBondedDevices().contains(device)) {
                     connectGattLe(device);
                 } else {//未绑定的设备
                     mIphoneDevice = device;
-                    mLastGattDeviceAddress = deviceAddress;
+                    mLastGattDeviceAddress = primaryAddress;
                     device.createBond();
                 }
             }
@@ -659,6 +705,7 @@ public class LeService extends Service {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "connected");
                 mReconnectAttempt = 0;
+                mFallbackAncsAddress = null;
                 mHandler.removeCallbacks(mReconnectRunnable);
 
                 // mStateIntent.putExtra("state", Constants.CONNECT_SUCCESS);
@@ -685,6 +732,21 @@ public class LeService extends Service {
 
                 // Auto-reconnect with exponential backoff (background keep-alive)
                 scheduleReconnect(3000L);
+
+                // If we tried the audio device's address first and it failed,
+                // retry once on the originally selected BLE address.
+                String fallback = mFallbackAncsAddress;
+                if (status != BluetoothGatt.GATT_SUCCESS && fallback != null) {
+                    mFallbackAncsAddress = null;
+                    Log.d(TAG, "ANCS on audio address failed (status=" + status
+                            + "), falling back to " + fallback);
+                    try {
+                        if (mBluetoothAdapter != null) {
+                            connectGattLe(mBluetoothAdapter.getRemoteDevice(fallback));
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         }
 

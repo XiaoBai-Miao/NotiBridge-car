@@ -77,6 +77,7 @@ This application has been primarily tested on a Redmi K60 device. Long-term stab
 - **车机平台签名**：若本机存在 platform keystore 则自动使用平台签名构建；可通过 `-PplatformKeyStore=<path>` 或环境变量 `NOTIBRIDGE_PLATFORM_KEYSTORE` 指定，否则自动回退 debug 签名
 - **车机化 UI（v1.9）**：标题栏、列表、卡片、对话框全部放大字号与触控区域（按钮 ≥60dp 高），所有可点击按钮集中在**左侧**便于驾驶位盲操；新增深色「状态/保活」自检页
 - **强化保活与自启（v1.9）**：前台服务 + `PARTIAL_WAKE_LOCK` + 30 秒 `AlarmManager.setAndAllowWhileIdle` 心跳看门狗 + 断线指数退避重连 + 开机/解锁/蓝牙开启/ACL 连接触发 + `onTaskRemoved` / 服务被杀后定时自动拉起；状态页可一键检查悬浮窗、电池白名单、自启动、蓝牙与通知权限并手动重启服务
+- **音频与 ANCS 同地址连接（v1.10）**：双模车机同时存在经典蓝牙（A2DP/通话，音乐）与 BLE（ANCS 通知）两个蓝牙身份；App 优先采用当前 A2DP/HEADSET 已连设备的 MAC 发起 `TRANSPORT_LE` 连接，让 iPhone 把通知与音频视为同一台设备，避免「通知能显示但蓝牙音乐无声」；若该地址无法建立 ANCS，自动回退到用户选择的 BLE 地址
 
 ### 构建
 
