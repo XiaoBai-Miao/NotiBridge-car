@@ -8,3 +8,16 @@
 /captures
 .externalNativeBuild
 .idea
+**/build/
+*.apk
+*.ap_
+.workbuddy/
+local.properties
+test/*.png
+test/*.exe
+test/*.apk
+test/ancs_peripheral/classes/
+test/ancs_peripheral/dex/
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

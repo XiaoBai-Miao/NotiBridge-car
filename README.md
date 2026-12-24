@@ -63,3 +63,23 @@ This application has been primarily tested on a Redmi K60 device. Long-term stab
 ## 免责声明
 
 本应用程序主要在 Redmi K60 设备上进行过测试。尚未进行长时间稳定性评估，目前属于功能测试版本。欢迎提交贡献和 Pull Request！
+
+---
+
+## Car Head Unit Edition / 车机版增强功能
+
+针对 Android 9 车机（仪表盘悬浮通知）的定制版本，基于纯 Java/View 实现，APK 约 4.8 MB：
+
+- **悬浮通知气泡**：收到 iPhone ANCS 通知后以悬浮窗显示，可自定义显示屏幕（`displayId`）、X/Y 位置、宽/高、自动消失时长（0 = 不消失）
+- **未连接蓝牙也可配置**：点击右上角 🔧 打开悬浮通知设置，支持实时 5 秒预览；长按 🔧 进入 Bark API Key 设置
+- **蓝牙设备名优化**：优先从广播 `ScanRecord` 读取 UTF-8 中文名；无名称设备按 ANCS UUID / MAC 后缀标注为 `iPhone (ANCS) · xxxx` 或 `BLE 设备 · xxxx`；GATT 连接后读取 `0x2A00` 设备名并回填
+- **开机自启与保活**：`BootReceiver` 监听 `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，断线自动重连上次设备，前台服务 + 请求电池优化豁免
+- **车机平台签名**：若本机存在 platform keystore 则自动使用平台签名构建；可通过 `-PplatformKeyStore=<path>` 或环境变量 `NOTIBRIDGE_PLATFORM_KEYSTORE` 指定，否则自动回退 debug 签名
+
+### 构建
+
+```bash
+./gradlew assembleRelease
+```
+
+输出位于 `ancs/build/outputs/apk/release/ancs-release.apk`。

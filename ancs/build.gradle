@@ -10,8 +10,8 @@ android {
         applicationId "com.oxygenlost.notibridge"
         minSdk 21
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 6
+        versionName "1.8"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -21,12 +21,20 @@ android {
             // Android debug keystore (自动使用)
         }
         release {
-            // 使用 debug keystore 进行测试签名
-            // 生产环境应使用专门的 release keystore
-            storeFile file(System.getProperty('user.home') + '/.android/debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
+            // 车机平台签名 (platform key)
+            // 可通过 -PplatformKeyStore=<path> 或环境变量 NOTIBRIDGE_PLATFORM_KEYSTORE 指定；
+            // 默认尝试 ~/Downloads/签名/platform.jks，找不到时回退到 debug 签名以便他人直接构建。
+            def keystorePath = project.findProperty('platformKeyStore')
+                    ?: System.getenv('NOTIBRIDGE_PLATFORM_KEYSTORE')
+                    ?: "${System.getProperty('user.home')}/Downloads/签名/platform.jks"
+            if (file(keystorePath).exists()) {
+                storeFile file(keystorePath)
+                storePassword 'android'
+                keyAlias 'platform'
+                keyPassword 'android'
+            } else {
+                signingConfig signingConfigs.debug
+            }
         }
     }
 
@@ -44,6 +52,7 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
     }
 
     lint {

@@ -17,6 +17,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" /> <!-- For Android 14+ with connectedDevice type -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Floating overlay (instrument cluster notification bubble) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Keep alive: allow exempting from battery optimization -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Auto-start on boot -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Declare Bluetooth LE feature -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
@@ -41,6 +49,35 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" /> <!-- For Android 14+ -->
+
+        <!-- Floating notification overlay for the instrument cluster -->
+        <service
+            android:name=".OverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:configChanges="uiMode" />
+
+        <!-- Transparent presentation activity for HDMI / instrument cluster -->
+        <activity
+            android:name=".OverlayDisplayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="standard"
+            android:theme="@style/OverlayTransparentTheme"
+            android:configChanges="uiMode|orientation|screenSize" />
+
+        <!-- Auto-start ANCS service after reboot -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

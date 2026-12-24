@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -61,6 +63,7 @@ public class MainActivity extends Activity {
 
     //ui view
     private Button mConnectGattBtn;
+    private Button mBtDevicesBtn; // Connected / bonded Bluetooth device reader
     private ImageButton mSettingsBtn; // New settings button
     private TextView mShowTitleTextView;
     private FrameLayout mContentLayout;
@@ -90,15 +93,7 @@ public class MainActivity extends Activity {
                     // 在主线程更新UI
                     runOnUiThread(() -> {
                         ScannedDevice device = new ScannedDevice(deviceName, deviceAddress);
-                        if (!scannedDeviceList.contains(device)) {
-                            scannedDeviceList.add(device);
-                            Log.d(TAG, "Device added via callback. List size: " + scannedDeviceList.size());
-
-                            if (deviceListAdapter != null) {
-                                deviceListAdapter.notifyDataSetChanged();
-                                Log.d(TAG, "Adapter notified");
-                            }
-                        }
+                        upsertScannedDevice(device);
                     });
                 }
             });
@@ -120,10 +115,10 @@ public class MainActivity extends Activity {
                     mService.connectToDevice(lastDeviceAddress);
                 } else {
                     Log.d(TAG, "No last connected device found for auto-connect.");
-                    // Ensure UI is in "No Device" state if no auto-connect attempt
+                    // Ensure UI reflects real system Bluetooth state
                     mConnectGattBtn.setVisibility(View.VISIBLE);
                     mShowStateIV.setVisibility(View.GONE);
-                    mShowTitleTextView.setText("No Device");
+                    updateConnectionStatus();
                 }
             }
         }
@@ -222,6 +217,10 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         LocalBroadcastManager.getInstance(this).unregisterReceiver(mGattUpdateReceiver);
+        try {
+            unregisterReceiver(mBluetoothStateReceiver);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -232,12 +231,100 @@ public class MainActivity extends Activity {
         // LocalBroadcastManager does not require RECEIVER_NOT_EXPORTED
         LocalBroadcastManager.getInstance(this).registerReceiver(mGattUpdateReceiver, makeGattUpdateIntentFilter());
         Log.d(TAG, "LocalBroadcastManager Receiver registered");
+        try {
+            IntentFilter btFilter = new IntentFilter();
+            btFilter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+            btFilter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+            btFilter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+            registerReceiver(mBluetoothStateReceiver, btFilter);
+        } catch (Exception ignored) {
+        }
 
         // 检查是否已经连接（可能在 Activity 启动前就连接了）
         if (mService != null) {
             // 可以在这里检查连接状态或更新 UI
             Log.d(TAG, "Service is bound, checking connection status");
         }
+        updateConnectionStatus();
+    }
+
+    private final BroadcastReceiver mBluetoothStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)
+                    || BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)
+                    || BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
+                updateConnectionStatus();
+            }
+        }
+    };
+
+    /**
+     * Show the real system Bluetooth connection state instead of a misleading
+     * "No Device" when classic profiles (A2DP/HFP) are connected but ANCS is
+     * not yet subscribed.
+     */
+    private void updateConnectionStatus() {
+        if (mShowTitleTextView == null || mConnectGattBtn == null) return;
+        if (mService != null && mService.isConnected()) {
+            mShowTitleTextView.setText("Connected Device (ANCS)");
+            mConnectGattBtn.setVisibility(View.GONE);
+            mShowStateIV.setVisibility(View.VISIBLE);
+            return;
+        }
+        int connected = countSystemConnectedBluetoothDevices();
+        if (connected > 0) {
+            mShowTitleTextView.setText("BT 已连接 " + connected + " · ANCS 未就绪");
+        } else {
+            mShowTitleTextView.setText("No Device");
+        }
+        mConnectGattBtn.setVisibility(View.VISIBLE);
+        mShowStateIV.setVisibility(View.GONE);
+    }
+
+    private int countSystemConnectedBluetoothDevices() {
+        try {
+            BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            if (manager == null) return 0;
+            java.util.Set<String> addresses = new java.util.HashSet<>();
+            for (int p : BtProfiles.ALL) {
+                try {
+                    List<BluetoothDevice> list = manager.getConnectedDevices(p);
+                    if (list != null) {
+                        for (BluetoothDevice d : list) {
+                            if (d != null && d.getAddress() != null) addresses.add(d.getAddress());
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return addresses.size();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private void showConnectedDevicesDialog() {
+        String hint = mService != null ? mService.getLastGattStatusHint() : "";
+        new ConnectedDevicesDialog(this, new ConnectedDevicesDialog.Callback() {
+            @Override
+            public void onDeviceSelected(String address, String name) {
+                if (mService == null) {
+                    showMessage("Service not ready");
+                    return;
+                }
+                // Remember selection so auto-connect can use it even before ANCS is ready
+                getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE)
+                        .edit().putString(Constants.PREF_LAST_DEVICE_ADDRESS, address).apply();
+                mService.connectToDevice(address);
+                showMessage("Connecting to " + name);
+            }
+            @Override
+            public void onRequestBleScan() {
+                if (mConnectGattBtn != null) mConnectGattBtn.performClick();
+            }
+        }, hint).show();
     }
 
     /**
@@ -247,8 +334,17 @@ public class MainActivity extends Activity {
         mConnectGattBtn = (Button) findViewById(R.id.connect_gatt_btn);
         mConnectGattBtn.setOnClickListener(myOnClickListener);
 
+        mBtDevicesBtn = (Button) findViewById(R.id.bt_devices_btn);
+        mBtDevicesBtn.setOnClickListener(myOnClickListener);
+
         mSettingsBtn = (ImageButton) findViewById(R.id.settings_btn); // Link settings button
         mSettingsBtn.setOnClickListener(myOnClickListener); // Add click listener
+        mSettingsBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                showApiKeyInputDialog();
+                return true;
+            }
+        });
 
         mShowTitleTextView = (TextView) findViewById(R.id.title_text_textview);
         mContentLayout = (FrameLayout) findViewById(R.id.layout_content);
@@ -416,21 +512,7 @@ public class MainActivity extends Activity {
                 Log.d(TAG, "deviceListAdapter is null: " + (deviceListAdapter == null));
 
                 ScannedDevice device = new ScannedDevice(deviceName, deviceAddress);
-                if (!scannedDeviceList.contains(device)) {
-                    scannedDeviceList.add(device);
-                    Log.d(TAG, "Device added to list. New size: " + scannedDeviceList.size());
-
-                    if (deviceListAdapter != null) {
-                        runOnUiThread(() -> {
-                            Log.d(TAG, "Notifying adapter of data change");
-                            deviceListAdapter.notifyDataSetChanged();
-                        });
-                    } else {
-                        Log.w(TAG, "deviceListAdapter is null, cannot update UI");
-                    }
-                } else {
-                    Log.d(TAG, "Device already in list, skipping");
-                }
+                upsertScannedDevice(device);
             }
             if (Constants.ACTION_STATE_INFO.equals(action)) {
                 String state = intent.getStringExtra("state");
@@ -454,7 +536,7 @@ public class MainActivity extends Activity {
                     case Constants.DISCONNECTED:
                         mConnectGattBtn.setVisibility(View.VISIBLE);
                         mConnectGattBtn.setClickable(true);
-                        mShowTitleTextView.setText("No Device");
+                        updateConnectionStatus();
                         list.clear();
                         if (localAdapter != null) {
                             localAdapter.notifyDataSetChanged();
@@ -547,10 +629,49 @@ public class MainActivity extends Activity {
                     Log.e(TAG, "Service is null, cannot start scan");
                     Toast.makeText(MainActivity.this, "Service not ready", Toast.LENGTH_SHORT).show();
                 }
+            } else if (id == R.id.bt_devices_btn) {
+                Log.d(TAG, "BT devices button clicked");
+                showConnectedDevicesDialog();
             } else if (id == R.id.settings_btn) {
                 Log.d(TAG, "Settings button clicked");
-                showApiKeyInputDialog();
+                new OverlaySettingsDialog(MainActivity.this).show();
             }
+        }
+    }
+
+    /**
+     * Add a scanned device, or update its name when a better name arrives
+     * (e.g. "Unknown Device" replaced by the real/Chinese name from the
+     * advertisement). Always runs on the UI thread.
+     */
+    private void upsertScannedDevice(ScannedDevice device) {
+        int existing = -1;
+        for (int i = 0; i < scannedDeviceList.size(); i++) {
+            if (scannedDeviceList.get(i).getAddress().equals(device.getAddress())) {
+                existing = i;
+                break;
+            }
+        }
+        if (existing < 0) {
+            scannedDeviceList.add(device);
+            Log.d(TAG, "Device added: " + device.getName() + ". List size: " + scannedDeviceList.size());
+        } else {
+            ScannedDevice old = scannedDeviceList.get(existing);
+            boolean oldUnknown = old.getName() == null || old.getName().isEmpty()
+                    || old.getName().startsWith("Unknown Device")
+                    || old.getName().startsWith("BLE 设备");
+            boolean newUsable = device.getName() != null
+                    && !device.getName().startsWith("Unknown Device")
+                    && !device.getName().startsWith("BLE 设备");
+            if (oldUnknown && newUsable) {
+                scannedDeviceList.set(existing, device);
+                Log.d(TAG, "Device name updated: " + device.getAddress() + " -> " + device.getName());
+            } else {
+                return; // nothing changed, skip notify
+            }
+        }
+        if (deviceListAdapter != null) {
+            deviceListAdapter.notifyDataSetChanged();
         }
     }
 

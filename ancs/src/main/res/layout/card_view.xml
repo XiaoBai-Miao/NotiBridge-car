@@ -70,7 +70,7 @@
                 android:layout_width="300dp"
                 android:layout_height="0.7dp"
                 android:layout_centerHorizontal="true"
-                android:background="#b9b9b9" />
+                android:background="@color/card_divider_bg" />
 
             <TextView
                 android:id="@+id/more_group_tag_textview"
@@ -97,7 +97,7 @@
                 android:layout_height="wrap_content"
                 android:layout_below="@+id/content_tv"
                 android:text="Positive"
-                android:textColor="#FFBEBDBD" />
+                android:textColor="@color/card_meta_text" />
             <Button
                 android:id="@+id/negative_btn"
                 android:layout_centerHorizontal="true"
@@ -106,7 +106,7 @@
                 android:layout_height="wrap_content"
                 android:layout_below="@+id/content_tv"
                 android:text="Negative"
-                android:textColor="#FFBEBDBD" />
+                android:textColor="@color/card_meta_text" />
             <Button
                 android:id="@+id/back_btn"
                 android:layout_alignParentRight="true"
@@ -116,7 +116,7 @@
                 android:layout_height="wrap_content"
                 android:layout_below="@+id/content_tv"
                 android:text="收起"
-                android:textColor="#FFBEBDBD" />
+                android:textColor="@color/card_meta_text" />
         </RelativeLayout>
     </LinearLayout>
 

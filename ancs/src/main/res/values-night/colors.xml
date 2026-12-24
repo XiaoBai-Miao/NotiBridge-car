@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night (dark) theme: dark bubble for night driving (alpha set by user setting) -->
+    <color name="overlay_card_bg">#FF222222</color>
+    <color name="overlay_title_text">#FFFAFAFA</color>
+    <color name="overlay_message_text">#FFEEEEEE</color>
+    <color name="overlay_category_text">#FF8AB4F8</color>
+    <color name="overlay_divider_line">#44FFFFFF</color>
+    <color name="overlay_close_tint">#FFCCCCCC</color>
+
+    <color name="dialog_label_text">#FF8AB4F8</color>
+    <color name="list_primary_text">#FFEEEEEE</color>
+    <color name="list_secondary_text">#FFAAAAAA</color>
+    <color name="card_meta_text">#FFBEBDBD</color>
+    <color name="card_divider_bg">#FF555555</color>
+</resources>

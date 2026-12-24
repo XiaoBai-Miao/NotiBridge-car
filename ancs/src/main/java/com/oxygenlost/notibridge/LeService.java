@@ -14,6 +14,8 @@ import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.os.ParcelUuid;
 import android.content.SharedPreferences;
 import android.content.Context;
 import android.content.Intent;
@@ -67,8 +69,13 @@ public class LeService extends Service {
 
     //scanned devices list
     private List<BluetoothDevice> mScannedDevices = new ArrayList<>();
+    // last broadcast name per address (to re-notify when the name arrives)
+    private Map<String, String> mDeviceNames = new HashMap<>();
 
     private boolean isAncsReady = false;
+    // Last GATT connection status reported by the stack (0 = success, 133 = timeout/occupied)
+    private volatile int mLastGattStatus = 0;
+    private volatile String mLastGattDeviceAddress = null;
 
     //device scan callback interface
     public interface OnDeviceScannedListener {
@@ -87,6 +94,8 @@ public class LeService extends Service {
     //data source respose packet handler
     private DataHandler mDataHandler;
     private Map<Integer, DataHandler> mDataHandlers = new HashMap<>(); // Changed to Map
+    // category name per notification id (for the floating overlay)
+    private Map<Integer, String> mCategories = new HashMap<>();
 
     //data
     private byte[] uid = new byte[4];
@@ -134,6 +143,9 @@ public class LeService extends Service {
         // Start Foreground Service
         startForeground(Constants.NOTIFICATION_ID, notification);
 
+        // Background keep-alive: request exemption from battery optimization (Android 6+)
+        requestBatteryOptimizationExemption();
+
         //init bluetoothadapter.api 18 above
         mBluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         mBluetoothAdapter = mBluetoothManager.getAdapter();
@@ -161,6 +173,23 @@ public class LeService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "service onStartCommand");
+        // Auto-reconnect to the last paired iPhone so background keep-alive
+        // and boot auto-start work without opening the UI.
+        if (!isAncsReady && mConnectedGatt == null) {
+            SharedPreferences prefs = getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE);
+            String lastDevice = prefs.getString(Constants.PREF_LAST_DEVICE_ADDRESS, null);
+            if (lastDevice != null && !lastDevice.isEmpty()) {
+                Log.d(TAG, "Auto-connecting to last device: " + lastDevice);
+                try {
+                    BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(lastDevice);
+                    if (device != null) {
+                        connectGattLe(device);
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Auto-connect failed: " + e.getMessage());
+                }
+            }
+        }
         return START_STICKY; // Service will be recreated if killed
     }
 
@@ -173,6 +202,38 @@ public class LeService extends Service {
         }
         if (mBluetoothAdapter != null) {
             mBluetoothAdapter = null;
+        }
+    }
+
+    /**
+     * ANCS requires a BLE (LE) transport connection. Dual-mode phones such as
+     * iPhones are also connected over BR/EDR (A2DP/HFP); the 3-arg connectGatt
+     * overload can attach to the BR/EDR link and fail with status 133.
+     */
+    private void connectGattLe(BluetoothDevice device) {
+        if (device == null) return;
+        mIphoneDevice = device;
+        mLastGattDeviceAddress = device.getAddress();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                device.connectGatt(getApplicationContext(), false, mGattCallback,
+                        BluetoothDevice.TRANSPORT_LE);
+            } else {
+                device.connectGatt(getApplicationContext(), false, mGattCallback);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "connectGattLe failed: " + e.getMessage());
+        }
+    }
+
+    private static String describeGattStatus(int status) {
+        switch (status) {
+            case 0: return "正常";
+            case 8: return "8: 连接超时";
+            case 19: return "19: 对端终止连接";
+            case 22: return "22: 本地终止连接";
+            case 133: return "133: GATT 连接失败/被占用（检查 iPhone 是否已开启「共享系统通知」及车机其他 BLE 服务占用）";
+            default: return status + ": 未知 GATT 错误";
         }
     }
 
@@ -190,6 +251,18 @@ public class LeService extends Service {
             return isAncsReady;
         }
 
+        public int getLastGattStatus() {
+            return mLastGattStatus;
+        }
+
+        public String getLastGattDeviceAddress() {
+            return mLastGattDeviceAddress;
+        }
+
+        public String getLastGattStatusHint() {
+            return describeGattStatus(mLastGattStatus);
+        }
+
         public void startLeScan() {
             Log.d(TAG, "startLeScan");
 
@@ -204,8 +277,12 @@ public class LeService extends Service {
                     //获取leScanner
                     //api above 21
                     mBluetoothLeScanner = mBluetoothAdapter.getBluetoothLeScanner();
-                    //开始扫描，并将扫描结果交给mScanCallback处理
-                    mBluetoothLeScanner.startScan(mScanCallback);
+                    // Use LOW_LATENCY: default LOW_POWER is only ~10% duty cycle
+                    // (819/8192 on this head unit) and misses iPhone adverts.
+                    ScanSettings scanSettings = new ScanSettings.Builder()
+                            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                            .build();
+                    mBluetoothLeScanner.startScan(null, scanSettings, mScanCallback);
                     //广播扫描状态
                     mStateIntent.putExtra("state", Constants.SCANNING);
                     mLocalBroadcastManager.sendBroadcast(mStateIntent);
@@ -228,11 +305,12 @@ public class LeService extends Service {
 
             BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(deviceAddress);
             if (device != null) {
-                mIphoneDevice = device;
                 //已经绑定，该设备在绑定的设备名单里面
                 if (mBluetoothAdapter.getBondedDevices().contains(device)) {
-                    device.connectGatt(getApplicationContext(), false, mGattCallback);
+                    connectGattLe(device);
                 } else {//未绑定的设备
+                    mIphoneDevice = device;
+                    mLastGattDeviceAddress = deviceAddress;
                     device.createBond();
                 }
             }
@@ -242,7 +320,7 @@ public class LeService extends Service {
         public void connectToGattServer() {
             if (mIphoneDevice != null) {
                 Log.d(TAG, "connect gatt");
-                mIphoneDevice.connectGatt(getApplicationContext(), false, mGattCallback);
+                connectGattLe(mIphoneDevice);
             }
         }
 
@@ -346,15 +424,43 @@ public class LeService extends Service {
         public void onScanResult(int callbackType, ScanResult result) {
             BluetoothDevice device = result.getDevice();
             String deviceName = device.getName();
+            // Fallback: read the local name straight from the advertisement.
+            // Most BLE peripherals (including iOS) do NOT include a name in
+            // their adv packet, so also detect ANCS by service UUID.
+            boolean hasAncsUuid = false;
+            if (result.getScanRecord() != null) {
+                if (deviceName == null || deviceName.isEmpty()) {
+                    deviceName = result.getScanRecord().getDeviceName();
+                }
+                hasAncsUuid = result.getScanRecord().getServiceUuids() != null
+                        && result.getScanRecord().getServiceUuids().contains(new ParcelUuid(UUID.fromString(Constants.service_ancs)));
+            }
             String deviceAddress = device.getAddress();
+            String tail = deviceAddress != null && deviceAddress.length() >= 4
+                    ? deviceAddress.substring(deviceAddress.length() - 5) : "";
+            String finalDeviceName;
+            if (deviceName != null && !deviceName.isEmpty()) {
+                finalDeviceName = deviceName;
+            } else if (hasAncsUuid) {
+                finalDeviceName = "iPhone (ANCS) · " + tail;
+            } else {
+                finalDeviceName = "BLE 设备 · " + tail;
+            }
 
-            Log.d(TAG, "onScanResult Device: " + deviceName + " Address: " + deviceAddress);
+            Log.d(TAG, "onScanResult Device: " + finalDeviceName + " Address: " + deviceAddress);
 
-            //添加到扫描设备列表（避免重复）
-            if (!mScannedDevices.contains(device)) {
+            boolean isNew = !mScannedDevices.contains(device);
+            if (isNew) {
                 mScannedDevices.add(device);
+            }
 
-                String finalDeviceName = deviceName != null ? deviceName : "Unknown Device";
+            // Notify on first sight, and again when a name arrives for a
+            // device that was previously reported as "Unknown Device".
+            String previous = mDeviceNames.get(deviceAddress);
+            boolean nameImproved = "Unknown Device".equals(previous)
+                    && !"Unknown Device".equals(finalDeviceName);
+            if (isNew || nameImproved) {
+                mDeviceNames.put(deviceAddress, finalDeviceName);
 
                 // 直接回调通知MainActivity
                 if (mDeviceScannedListener != null) {
@@ -380,6 +486,12 @@ public class LeService extends Service {
 
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            mLastGattStatus = status;
+            if (gatt != null && gatt.getDevice() != null) {
+                mLastGattDeviceAddress = gatt.getDevice().getAddress();
+            }
+            Log.d(TAG, "onConnectionStateChange status=" + status + " newState=" + newState
+                    + " (" + describeGattStatus(status) + ")");
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "connected");
 
@@ -394,13 +506,15 @@ public class LeService extends Service {
 
                 mConnectedGatt = null;
                 isAncsReady = false;
+                try {
+                    gatt.close(); // Release GATT client so subsequent connects don't hit 133
+                } catch (Exception ignored) {
+                }
                 mStateIntent.putExtra("state", Constants.DISCONNECTED);
                 mLocalBroadcastManager.sendBroadcast(mStateIntent);
 
-                // Clear last connected device address
-                SharedPreferences prefs = getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE);
-                prefs.edit().remove(Constants.PREF_LAST_DEVICE_ADDRESS).apply();
-                Log.d(TAG, "Cleared last connected device address.");
+                // Keep last connected device address so boot auto-start / auto-reconnect
+                // can re-establish the link (background keep-alive).
             }
         }
 
@@ -447,6 +561,19 @@ public class LeService extends Service {
                     mLocalBroadcastManager.sendBroadcast(mStateIntent);
                     Log.d(TAG, "ANCS ready, sent CONNECT_SUCCESS broadcast");
 
+                    // Read the device name (0x2A00) after connecting - this may
+                    // contain a Chinese name that was absent from the adv packet.
+                    try {
+                        BluetoothGattService gattService =
+                                mConnectedGatt.getService(UUID.fromString("00001800-0000-1000-8000-00805f9b34fb"));
+                        if (gattService != null) {
+                            BluetoothGattCharacteristic nameChar = gattService.getCharacteristic(
+                                    UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb"));
+                            if (nameChar != null) mConnectedGatt.readCharacteristic(nameChar);
+                        }
+                    } catch (Exception ignored) {
+                    }
+
                     // Save last connected device address
                     if (mConnectedGatt != null && mConnectedGatt.getDevice() != null) {
                         String deviceAddress = mConnectedGatt.getDevice().getAddress();
@@ -461,6 +588,20 @@ public class LeService extends Service {
 
         @Override
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS
+                    && characteristic.getUuid().toString().equalsIgnoreCase("00002a00-0000-1000-8000-00805f9b34fb")) {
+                byte[] val = characteristic.getValue();
+                if (val != null && val.length > 0) {
+                    String name = new String(val, java.nio.charset.StandardCharsets.UTF_8).trim();
+                    Log.d(TAG, "Read remote device name: " + name);
+                    if (!name.isEmpty()) {
+                        Intent deviceFoundBroadcast = new Intent(Constants.ACTION_DEVICE_FOUND);
+                        deviceFoundBroadcast.putExtra("device_name", name);
+                        deviceFoundBroadcast.putExtra("device_address", gatt.getDevice().getAddress());
+                        mLocalBroadcastManager.sendBroadcast(deviceFoundBroadcast);
+                    }
+                }
+            }
         }
 
         @Override
@@ -489,6 +630,9 @@ public class LeService extends Service {
                 // Create a new DataHandler for this notification ID
                 DataHandler dataHandler = new DataHandler();
                 mDataHandlers.put(notificationId, dataHandler);
+                if (notification.getCategory() != null) {
+                    mCategories.put(notificationId, notification.getCategory());
+                }
                 Log.d(TAG, "New DataHandler created for NID: " + notificationId + ". Map size: " + mDataHandlers.size());
 
                 mNotificationIntent.putExtra("notice", notification);
@@ -573,6 +717,10 @@ public class LeService extends Service {
                     // Send HTTP request
                     sendNotificationHttpRequest(title, message);
 
+                    // Show floating overlay on the instrument cluster
+                    String category = mCategories.remove(notificationId);
+                    OverlayService.showFromNotifier(LeService.this, title, message, category);
+
                     mDataHandlers.remove(notificationId); // Remove handler after processing
                     Log.d(TAG, "DataHandler for NID " + notificationId + " removed. Map size: " + mDataHandlers.size());
                 }
@@ -582,6 +730,27 @@ public class LeService extends Service {
                 Log.d(TAG, "characteristics_control_point changed");
                 byte[] cpData = characteristic.getValue();
             }
+        }
+    }
+
+    /**
+     * Request exemption from battery optimization so the foreground service
+     * survives Android 9 background killing (keep-alive).
+     */
+    private void requestBatteryOptimizationExemption() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                Log.d(TAG, "Already exempt from battery optimization");
+                return;
+            }
+            Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            Log.d(TAG, "Requested battery optimization exemption");
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot request battery exemption: " + e.getMessage());
         }
     }
 
