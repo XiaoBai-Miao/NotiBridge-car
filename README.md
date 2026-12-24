@@ -75,6 +75,8 @@ This application has been primarily tested on a Redmi K60 device. Long-term stab
 - **蓝牙设备名优化**：优先从广播 `ScanRecord` 读取 UTF-8 中文名；无名称设备按 ANCS UUID / MAC 后缀标注为 `iPhone (ANCS) · xxxx` 或 `BLE 设备 · xxxx`；GATT 连接后读取 `0x2A00` 设备名并回填
 - **开机自启与保活**：`BootReceiver` 监听 `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`，断线自动重连上次设备，前台服务 + 请求电池优化豁免
 - **车机平台签名**：若本机存在 platform keystore 则自动使用平台签名构建；可通过 `-PplatformKeyStore=<path>` 或环境变量 `NOTIBRIDGE_PLATFORM_KEYSTORE` 指定，否则自动回退 debug 签名
+- **车机化 UI（v1.9）**：标题栏、列表、卡片、对话框全部放大字号与触控区域（按钮 ≥60dp 高），所有可点击按钮集中在**左侧**便于驾驶位盲操；新增深色「状态/保活」自检页
+- **强化保活与自启（v1.9）**：前台服务 + `PARTIAL_WAKE_LOCK` + 30 秒 `AlarmManager.setAndAllowWhileIdle` 心跳看门狗 + 断线指数退避重连 + 开机/解锁/蓝牙开启/ACL 连接触发 + `onTaskRemoved` / 服务被杀后定时自动拉起；状态页可一键检查悬浮窗、电池白名单、自启动、蓝牙与通知权限并手动重启服务
 
 ### 构建
 

@@ -25,8 +25,13 @@ import android.os.IBinder;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import androidx.core.app.NotificationCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -48,6 +53,17 @@ import java.util.HashMap;
 public class LeService extends Service {
     //TAG
     private static final String TAG = Constants.AUTHOR + "LeService";
+
+    /** Live instance so KeepAliveReceiver can request an immediate reconnect check. */
+    private static volatile LeService sInstance;
+    /** Set by CarStatusActivity when the user deliberately stops the service. */
+    private static volatile boolean sExplicitStop = false;
+
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private int mReconnectAttempt = 0;
+    private volatile boolean mConnecting = false;
+    private static final long[] RECONNECT_DELAYS = {3000L, 6000L, 12000L, 20000L, 30000L};
+    private boolean mReceiverRegistered = false;
 
     private LocalBroadcastManager mLocalBroadcastManager;
 
@@ -115,6 +131,8 @@ public class LeService extends Service {
     @Override
     public void onCreate() {
         Log.d(TAG, "service onCreate");
+        sInstance = this;
+        sExplicitStop = false;
 
         mLocalBroadcastManager = LocalBroadcastManager.getInstance(this);
 
@@ -131,20 +149,13 @@ public class LeService extends Service {
             }
         }
 
-        // Build the Notification for Foreground Service
-        Notification notification = new NotificationCompat.Builder(this, Constants.NOTIFICATION_CHANNEL_ID)
-                .setContentTitle("ANCS Service Running")
-                .setContentText("Connected to device and monitoring notifications.")
-                .setSmallIcon(R.mipmap.ic_launcher) // Use your app's icon
-                .setPriority(NotificationCompat.PRIORITY_LOW) // Use PRIORITY_LOW for less intrusive notification
-                .setOngoing(true) // Makes the notification un-dismissable
-                .build();
+        // Start Foreground Service with a status-aware notification
+        startForeground(Constants.NOTIFICATION_ID, buildForegroundNotification());
 
-        // Start Foreground Service
-        startForeground(Constants.NOTIFICATION_ID, notification);
-
-        // Background keep-alive: request exemption from battery optimization (Android 6+)
-        requestBatteryOptimizationExemption();
+        // Keep-alive: partial WakeLock + 30s AlarmManager heartbeat
+        KeepAliveManager.acquireWakeLock(this);
+        KeepAliveManager.scheduleHeartbeat(this);
+        registerBluetoothStateReceiver();
 
         //init bluetoothadapter.api 18 above
         mBluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
@@ -173,35 +184,185 @@ public class LeService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "service onStartCommand");
-        // Auto-reconnect to the last paired iPhone so background keep-alive
-        // and boot auto-start work without opening the UI.
-        if (!isAncsReady && mConnectedGatt == null) {
-            SharedPreferences prefs = getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE);
-            String lastDevice = prefs.getString(Constants.PREF_LAST_DEVICE_ADDRESS, null);
-            if (lastDevice != null && !lastDevice.isEmpty()) {
-                Log.d(TAG, "Auto-connecting to last device: " + lastDevice);
-                try {
-                    BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(lastDevice);
-                    if (device != null) {
-                        connectGattLe(device);
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "Auto-connect failed: " + e.getMessage());
-                }
-            }
-        }
+        sExplicitStop = false;
+        KeepAliveManager.acquireWakeLock(this);
+        KeepAliveManager.scheduleHeartbeat(this);
+        updateForegroundNotification();
+        // Schedule an immediate reconnect attempt (with exponential backoff on failure)
+        scheduleReconnect(0L);
         return START_STICKY; // Service will be recreated if killed
     }
 
     @Override
     public void onDestroy() {
         Log.d(TAG, "service onDestroy");
+        mHandler.removeCallbacksAndMessages(null);
+        unregisterBluetoothStateReceiver();
+        KeepAliveManager.releaseWakeLock();
+        if (sInstance == this) sInstance = null;
         stopForeground(true); // Remove notification when service is destroyed
         if (mConnectedGatt != null) {
             mConnectedGatt.close();
+            mConnectedGatt = null;
         }
         if (mBluetoothAdapter != null) {
             mBluetoothAdapter = null;
+        }
+        // Auto-restart unless the user explicitly stopped the service in the status page
+        if (!sExplicitStop) {
+            KeepAliveManager.scheduleRestart(this, 1500L);
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Log.d(TAG, "onTaskRemoved: app swiped from Recents, restarting service");
+        if (!sExplicitStop) {
+            KeepAliveManager.scheduleRestart(this, 1000L);
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    /** Called by KeepAliveReceiver on heartbeat / restart to verify the BLE link. */
+    public static void requestReconnect(Context context) {
+        LeService instance = sInstance;
+        if (instance != null) {
+            instance.scheduleReconnect(0L);
+        } else {
+            KeepAliveManager.startService(context);
+        }
+    }
+
+    /** Explicitly stop the service from the car status page (no auto-restart). */
+    public static void stopExplicitly(Context context) {
+        sExplicitStop = true;
+        KeepAliveManager.cancelAll(context);
+        KeepAliveManager.releaseWakeLock();
+        try {
+            context.stopService(new Intent(context, LeService.class));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private final BroadcastReceiver mBluetoothStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                Log.d(TAG, "Bluetooth state changed: " + state);
+                if (state == BluetoothAdapter.STATE_ON) {
+                    mReconnectAttempt = 0;
+                    scheduleReconnect(1500L);
+                }
+            } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                // iPhone just paired/connected over BR/EDR -> ANCS LE link can now come up
+                scheduleReconnect(2000L);
+            }
+        }
+    };
+
+    private void registerBluetoothStateReceiver() {
+        if (mReceiverRegistered) return;
+        try {
+            IntentFilter f = new IntentFilter();
+            f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+            f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+            registerReceiver(mBluetoothStateReceiver, f);
+            mReceiverRegistered = true;
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot register Bluetooth state receiver: " + e.getMessage());
+        }
+    }
+
+    private void unregisterBluetoothStateReceiver() {
+        if (!mReceiverRegistered) return;
+        try {
+            unregisterReceiver(mBluetoothStateReceiver);
+        } catch (Exception ignored) {
+        }
+        mReceiverRegistered = false;
+    }
+
+    /**
+     * Attempt to reconnect to the last paired iPhone with exponential backoff.
+     * Unlike a one-shot connect in onStartCommand, this survives transient
+     * Android 9 / car ROM GATT errors (status 133, BLE off at boot, etc.).
+     */
+    private void scheduleReconnect(final long delayMs) {
+        mHandler.removeCallbacks(mReconnectRunnable);
+        mHandler.postDelayed(mReconnectRunnable, Math.max(0L, delayMs));
+    }
+
+    private final Runnable mReconnectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isAncsReady || mConnectedGatt != null || mConnecting) return;
+            try {
+                if (mBluetoothAdapter == null) {
+                    mBluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                    mBluetoothAdapter = mBluetoothManager != null ? mBluetoothManager.getAdapter() : null;
+                }
+                if (mBluetoothAdapter == null || !mBluetoothAdapter.isEnabled()) {
+                    Log.d(TAG, "Bluetooth off, waiting for STATE_ON (backoff step " + mReconnectAttempt + ")");
+                    scheduleReconnect(nextBackoff());
+                    return;
+                }
+                SharedPreferences prefs = getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE);
+                String lastDevice = prefs.getString(Constants.PREF_LAST_DEVICE_ADDRESS, null);
+                if (lastDevice == null || lastDevice.isEmpty()) {
+                    Log.d(TAG, "No last device saved yet, retry in " + nextBackoff() + "ms");
+                    scheduleReconnect(nextBackoff());
+                    return;
+                }
+                Log.d(TAG, "Reconnect attempt " + (mReconnectAttempt + 1) + " to " + lastDevice);
+                BluetoothDevice device = mBluetoothAdapter.getRemoteDevice(lastDevice);
+                if (device != null) {
+                    connectGattLe(device);
+                }
+                scheduleReconnect(nextBackoff());
+            } catch (Exception e) {
+                Log.e(TAG, "Reconnect failed: " + e.getMessage());
+                scheduleReconnect(nextBackoff());
+            }
+        }
+    };
+
+    private long nextBackoff() {
+        long delay = RECONNECT_DELAYS[Math.min(mReconnectAttempt, RECONNECT_DELAYS.length - 1)];
+        mReconnectAttempt++;
+        return delay;
+    }
+
+    private Notification buildForegroundNotification() {
+        String title;
+        String text;
+        if (isAncsReady) {
+            title = "NotiBridge · 已连接 iPhone";
+            text = "ANCS 通知监听中，点此查看状态与设置";
+        } else {
+            title = "NotiBridge · 后台保活中";
+            text = "等待 iPhone 连接，点此检查权限与状态";
+        }
+        PendingIntent pi = PendingIntent.getActivity(
+                this, 3000, new Intent(this, CarStatusActivity.class),
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+        return new NotificationCompat.Builder(this, Constants.NOTIFICATION_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentIntent(pi)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void updateForegroundNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(Constants.NOTIFICATION_ID, buildForegroundNotification());
+        } catch (Exception ignored) {
         }
     }
 
@@ -214,6 +375,7 @@ public class LeService extends Service {
         if (device == null) return;
         mIphoneDevice = device;
         mLastGattDeviceAddress = device.getAddress();
+        mConnecting = true;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 device.connectGatt(getApplicationContext(), false, mGattCallback,
@@ -222,6 +384,7 @@ public class LeService extends Service {
                 device.connectGatt(getApplicationContext(), false, mGattCallback);
             }
         } catch (Exception e) {
+            mConnecting = false;
             Log.e(TAG, "connectGattLe failed: " + e.getMessage());
         }
     }
@@ -487,6 +650,7 @@ public class LeService extends Service {
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             mLastGattStatus = status;
+            mConnecting = false;
             if (gatt != null && gatt.getDevice() != null) {
                 mLastGattDeviceAddress = gatt.getDevice().getAddress();
             }
@@ -494,12 +658,15 @@ public class LeService extends Service {
                     + " (" + describeGattStatus(status) + ")");
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "connected");
+                mReconnectAttempt = 0;
+                mHandler.removeCallbacks(mReconnectRunnable);
 
                 // mStateIntent.putExtra("state", Constants.CONNECT_SUCCESS);
                 // sendBroadcast(mStateIntent);
 
                 mConnectedGatt = gatt;
                 gatt.discoverServices();
+                updateForegroundNotification();
             }
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.d(TAG, "disconnected");
@@ -512,9 +679,12 @@ public class LeService extends Service {
                 }
                 mStateIntent.putExtra("state", Constants.DISCONNECTED);
                 mLocalBroadcastManager.sendBroadcast(mStateIntent);
+                getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE)
+                        .edit().putBoolean("ancs_connected", false).apply();
+                updateForegroundNotification();
 
-                // Keep last connected device address so boot auto-start / auto-reconnect
-                // can re-establish the link (background keep-alive).
+                // Auto-reconnect with exponential backoff (background keep-alive)
+                scheduleReconnect(3000L);
             }
         }
 
@@ -559,7 +729,12 @@ public class LeService extends Service {
                     isAncsReady = true;
                     mStateIntent.putExtra("state", Constants.CONNECT_SUCCESS);
                     mLocalBroadcastManager.sendBroadcast(mStateIntent);
+                    getSharedPreferences(Constants.PREFS_NAME, MODE_PRIVATE)
+                            .edit().putBoolean("ancs_connected", true).apply();
                     Log.d(TAG, "ANCS ready, sent CONNECT_SUCCESS broadcast");
+                    mReconnectAttempt = 0;
+                    mHandler.removeCallbacks(mReconnectRunnable);
+                    updateForegroundNotification();
 
                     // Read the device name (0x2A00) after connecting - this may
                     // contain a Chinese name that was absent from the adv packet.
@@ -733,21 +908,18 @@ public class LeService extends Service {
         }
     }
 
-    /**
-     * Request exemption from battery optimization so the foreground service
-     * survives Android 9 background killing (keep-alive).
-     */
-    private void requestBatteryOptimizationExemption() {
+    /** Request exemption from battery optimization (called from the car status page). */
+    public static void requestBatteryOptimizationExemption(Context context) {
         try {
-            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
                 Log.d(TAG, "Already exempt from battery optimization");
                 return;
             }
             Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    android.net.Uri.parse("package:" + getPackageName()));
+                    android.net.Uri.parse("package:" + context.getPackageName()));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
+            context.startActivity(intent);
             Log.d(TAG, "Requested battery optimization exemption");
         } catch (Exception e) {
             Log.w(TAG, "Cannot request battery exemption: " + e.getMessage());

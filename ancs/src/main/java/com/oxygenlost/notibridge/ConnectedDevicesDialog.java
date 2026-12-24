@@ -106,14 +106,16 @@ public class ConnectedDevicesDialog {
             root.addView(emptyRow(activity, "（无已配对设备）"));
         }
 
-        new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle("当前蓝牙设备 (Bluetooth Devices)")
                 .setView(scroll)
                 .setPositiveButton("关闭", null)
-                .setNeutralButton("BLE 扫描", (dialog, which) -> {
+                .setNeutralButton("BLE 扫描", (d, which) -> {
                     if (callback != null) callback.onRequestBleScan();
                 })
-                .show();
+                .create();
+        dialog.show();
+        CarUi.styleDialog(dialog);
     }
 
     private Map<String, DeviceInfo> collectDevices() {
@@ -195,6 +197,7 @@ public class ConnectedDevicesDialog {
         tv.setTextColor(androidx.core.content.ContextCompat.getColor(activity, R.color.list_primary_text));
         int p = 14;
         tv.setPadding(p, p, p, p);
+        tv.setTextSize(18);
         tv.setBackgroundColor(androidx.core.content.ContextCompat.getColor(activity, R.color.card_divider_bg));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -246,8 +249,8 @@ public class ConnectedDevicesDialog {
     private static TextView label(Context c, String text, boolean header) {
         TextView tv = new TextView(c);
         tv.setText(text);
-        tv.setTextSize(header ? 13 : 15);
-        tv.setPadding(0, header ? 4 : 16, 0, 6);
+        tv.setTextSize(header ? 17 : 19);
+        tv.setPadding(0, header ? 6 : 20, 0, 8);
         tv.setTextColor(androidx.core.content.ContextCompat.getColor(c, R.color.dialog_label_text));
         tv.setGravity(Gravity.START);
         return tv;
@@ -256,7 +259,7 @@ public class ConnectedDevicesDialog {
     private static TextView emptyRow(Context c, String text) {
         TextView tv = new TextView(c);
         tv.setText(text);
-        tv.setTextSize(13);
+        tv.setTextSize(16);
         tv.setPadding(10, 8, 10, 8);
         tv.setTextColor(androidx.core.content.ContextCompat.getColor(c, R.color.list_secondary_text));
         return tv;

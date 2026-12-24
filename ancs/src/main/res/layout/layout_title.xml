@@ -1,74 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="56dp"
-    android:layout_alignParentTop="true"
-    android:background="#3498db"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp">
+    android:layout_height="80dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical|left"
+    android:background="#FF1B3A57"
+    android:paddingLeft="16dp"
+    android:paddingRight="16dp">
 
-    <!--侧边栏滑出按钮-->
-    <ImageButton
-        android:id="@+id/show_menu_btn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_centerVertical="true"
-        android:layout_marginLeft="10dp"
-        android:background="#3498db" />
-
-    <!--标题栏显示标题文本-->
-    <TextView
-        android:id="@+id/title_text_textview"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_centerInParent="true"
-        android:text="No Device"
-        android:textColor="#fff" />
-
+    <!-- All clickable buttons are grouped on the LEFT for easy car cockpit reach -->
     <Button
         android:id="@+id/connect_gatt_btn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentRight="true"
-        android:text="连接"
-        android:textColor="#ffffff"
-        android:background="#3498db" />
+        style="@style/CarTopButton"
+        android:text="扫描连接" />
 
     <Button
         android:id="@+id/bt_devices_btn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_centerVertical="true"
-        android:layout_toLeftOf="@+id/settings_btn"
-        android:layout_marginRight="8dp"
-        android:text="已连设备"
-        android:textColor="#ffffff"
-        android:textSize="13sp"
-        android:background="#3498db" />
+        style="@style/CarTopButton"
+        android:layout_marginLeft="10dp"
+        android:text="已连设备" />
 
-    <ImageButton
+    <Button
         android:id="@+id/settings_btn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_centerVertical="true"
-        android:layout_toLeftOf="@+id/connect_gatt_btn"
-        android:layout_marginRight="8dp"
-        android:background="@android:color/transparent"
-        android:src="@android:drawable/ic_menu_preferences"
-        android:contentDescription="Settings" />
+        style="@style/CarTopButton"
+        android:layout_marginLeft="10dp"
+        android:text="悬浮窗设置" />
 
-    <!--标题栏连接状态的图标-->
-    <ImageView
+    <Button
+        android:id="@+id/car_status_btn"
+        style="@style/CarTopButton"
+        android:layout_marginLeft="10dp"
+        android:text="状态/保活" />
+
+    <!-- Status indicator + title occupy the remaining space on the right -->
+    <TextView
         android:id="@+id/show_state_iv"
-        android:layout_width="wrap_content"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_marginLeft="20dp"
+        android:gravity="center"
+        android:text="●"
+        android:textColor="#FF607080"
+        android:textSize="18sp" />
+
+    <TextView
+        android:id="@+id/title_text_textview"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="#3498db"
-        android:visibility="invisible"
-        android:layout_marginRight="10dp"
-        android:layout_alignParentRight="true"
-        android:layout_centerInParent="true"
-        android:src="@android:drawable/stat_sys_data_bluetooth"
-        android:layout_toStartOf="@+id/connect_gatt_btn" />
+        android:layout_weight="1"
+        android:layout_marginLeft="10dp"
+        android:text="等待连接 iPhone"
+        android:textColor="#FFFFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:gravity="right|center_vertical"
+        android:singleLine="true"
+        android:ellipsize="end" />
 
+    <!-- Legacy drawer button kept for compatibility (invisible on car layout) -->
+    <ImageButton
+        android:id="@+id/show_menu_btn"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:visibility="gone"
+        android:contentDescription="Menu" />
 
-</RelativeLayout>
+</LinearLayout>

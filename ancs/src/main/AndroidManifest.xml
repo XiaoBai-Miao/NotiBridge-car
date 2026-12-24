@@ -44,10 +44,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Car head unit status & keep-alive permission self-check -->
+        <activity
+            android:name=".CarStatusActivity"
+            android:exported="false" />
+
         <service
             android:name=".LeService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice" /> <!-- For Android 14+ -->
 
         <!-- Floating notification overlay for the instrument cluster -->
@@ -76,6 +82,22 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Unified boot / unlock / heartbeat / restart watchdog -->
+        <receiver
+            android:name=".KeepAliveReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="com.oxygenlost.notibridge.ACTION_HEARTBEAT" />
+                <action android:name="com.oxygenlost.notibridge.ACTION_RESTART" />
             </intent-filter>
         </receiver>
 

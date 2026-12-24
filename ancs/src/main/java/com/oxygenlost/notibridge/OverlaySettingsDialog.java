@@ -34,13 +34,15 @@ public class OverlaySettingsDialog {
         ScrollView scroll = new ScrollView(activity);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = 24;
+        int pad = 32;
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root);
 
         final CheckBox enabled = new CheckBox(activity);
         enabled.setText("启用悬浮通知 (Enable floating overlay)");
         enabled.setChecked(OverlayService.isEnabled(activity));
+        enabled.setTextSize(19);
+        enabled.setMinHeight(60);
         root.addView(enabled);
 
         // ---- Display selection (incl. HDMI / cluster presentation displays) ----
@@ -231,6 +233,7 @@ public class OverlaySettingsDialog {
             }
         });
         dialog.show();
+        CarUi.styleDialog(dialog);
         refreshPreview.run();
     }
 
@@ -278,8 +281,8 @@ public class OverlaySettingsDialog {
     private static TextView label(Context c, String text) {
         TextView tv = new TextView(c);
         tv.setText(text);
-        tv.setTextSize(14);
-        tv.setPadding(0, 18, 0, 6);
+        tv.setTextSize(17);
+        tv.setPadding(0, 22, 0, 8);
         tv.setTextColor(androidx.core.content.ContextCompat.getColor(c, R.color.dialog_label_text));
         return tv;
     }
@@ -294,7 +297,7 @@ public class OverlaySettingsDialog {
     private static TextView fieldLabel(Context c, String text) {
         TextView tv = new TextView(c);
         tv.setText(text);
-        tv.setTextSize(15);
+        tv.setTextSize(18);
         return tv;
     }
 
@@ -303,7 +306,9 @@ public class OverlaySettingsDialog {
         et.setText(value);
         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER |
                 android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-        et.setMinWidth(140);
+        et.setMinWidth(180);
+        et.setMinHeight(64);
+        et.setTextSize(19);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         et.setLayoutParams(lp);

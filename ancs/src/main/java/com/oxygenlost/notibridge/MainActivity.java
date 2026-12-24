@@ -64,10 +64,11 @@ public class MainActivity extends Activity {
     //ui view
     private Button mConnectGattBtn;
     private Button mBtDevicesBtn; // Connected / bonded Bluetooth device reader
-    private ImageButton mSettingsBtn; // New settings button
+    private Button mSettingsBtn; // Overlay settings button
+    private Button mCarStatusBtn; // Car status & keep-alive self-check
     private TextView mShowTitleTextView;
     private FrameLayout mContentLayout;
-    private ImageView mShowStateIV;
+    private TextView mShowStateIV;
     private RecyclerView mRecyclerView;
     private LocalAdapter localAdapter;
     //MyOnClickListener
@@ -102,7 +103,8 @@ public class MainActivity extends Activity {
             if (mService.isConnected()) {
                 Log.d(TAG, "Already connected, updating UI");
                 mConnectGattBtn.setVisibility(View.GONE);
-                mShowStateIV.setVisibility(View.VISIBLE);
+                    mShowStateIV.setText("●");
+                    mShowStateIV.setTextColor(0xFFB0BEC5);
                 mShowTitleTextView.setText("Connected Device"); // Use the correct string
             } else {
                 // If not connected, try to auto-connect to the last device
@@ -117,7 +119,8 @@ public class MainActivity extends Activity {
                     Log.d(TAG, "No last connected device found for auto-connect.");
                     // Ensure UI reflects real system Bluetooth state
                     mConnectGattBtn.setVisibility(View.VISIBLE);
-                    mShowStateIV.setVisibility(View.GONE);
+                mShowStateIV.setText("●");
+                mShowStateIV.setTextColor(0xFFB0BEC5);
                     updateConnectionStatus();
                 }
             }
@@ -129,7 +132,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        Toast.makeText(this, "这是 ANCS 模块！", Toast.LENGTH_LONG).show();
         setContentView(R.layout.layout_main);
         initView();
         //开启蓝牙连接的服务
@@ -268,19 +270,25 @@ public class MainActivity extends Activity {
     private void updateConnectionStatus() {
         if (mShowTitleTextView == null || mConnectGattBtn == null) return;
         if (mService != null && mService.isConnected()) {
-            mShowTitleTextView.setText("Connected Device (ANCS)");
-            mConnectGattBtn.setVisibility(View.GONE);
-            mShowStateIV.setVisibility(View.VISIBLE);
+            mShowTitleTextView.setText("已连接 iPhone · ANCS 通知监听中");
+            mConnectGattBtn.setText("重新扫描");
+            if (mShowStateIV != null) {
+                mShowStateIV.setText("●");
+                mShowStateIV.setTextColor(0xFF66BB6A);
+            }
             return;
         }
         int connected = countSystemConnectedBluetoothDevices();
         if (connected > 0) {
-            mShowTitleTextView.setText("BT 已连接 " + connected + " · ANCS 未就绪");
+            mShowTitleTextView.setText("蓝牙已连 " + connected + " 台 · 等待 ANCS");
         } else {
-            mShowTitleTextView.setText("No Device");
+            mShowTitleTextView.setText("等待连接 iPhone（后台保活中）");
         }
-        mConnectGattBtn.setVisibility(View.VISIBLE);
-        mShowStateIV.setVisibility(View.GONE);
+        mConnectGattBtn.setText("扫描连接");
+        if (mShowStateIV != null) {
+            mShowStateIV.setText("●");
+            mShowStateIV.setTextColor(0xFFFFA726);
+        }
     }
 
     private int countSystemConnectedBluetoothDevices() {
@@ -337,7 +345,7 @@ public class MainActivity extends Activity {
         mBtDevicesBtn = (Button) findViewById(R.id.bt_devices_btn);
         mBtDevicesBtn.setOnClickListener(myOnClickListener);
 
-        mSettingsBtn = (ImageButton) findViewById(R.id.settings_btn); // Link settings button
+        mSettingsBtn = (Button) findViewById(R.id.settings_btn); // Link settings button
         mSettingsBtn.setOnClickListener(myOnClickListener); // Add click listener
         mSettingsBtn.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
@@ -346,9 +354,12 @@ public class MainActivity extends Activity {
             }
         });
 
+        mCarStatusBtn = (Button) findViewById(R.id.car_status_btn);
+        mCarStatusBtn.setOnClickListener(myOnClickListener);
+
         mShowTitleTextView = (TextView) findViewById(R.id.title_text_textview);
         mContentLayout = (FrameLayout) findViewById(R.id.layout_content);
-        mShowStateIV = (ImageView) findViewById(R.id.show_state_iv);
+        mShowStateIV = (TextView) findViewById(R.id.show_state_iv);
 
         // 拿到RecyclerView
         mRecyclerView = (RecyclerView) findViewById(R.id.list);
@@ -635,6 +646,9 @@ public class MainActivity extends Activity {
             } else if (id == R.id.settings_btn) {
                 Log.d(TAG, "Settings button clicked");
                 new OverlaySettingsDialog(MainActivity.this).show();
+            } else if (id == R.id.car_status_btn) {
+                Log.d(TAG, "Car status button clicked");
+                startActivity(new Intent(MainActivity.this, CarStatusActivity.class));
             }
         }
     }
@@ -679,7 +693,7 @@ public class MainActivity extends Activity {
         Log.d(TAG, "showDeviceSelectionDialog: current device list size = " + scannedDeviceList.size());
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Select Device (Scanning...)");
+        builder.setTitle("选择蓝牙设备（扫描中…）");
         builder.setCancelable(false);
 
         // Create a layout with ListView and empty view
@@ -691,7 +705,7 @@ public class MainActivity extends Activity {
         emptyView.setText("Scanning for devices...\nPlease wait.");
         emptyView.setGravity(android.view.Gravity.CENTER);
         emptyView.setPadding(20, 40, 20, 40);
-        emptyView.setTextSize(16);
+        emptyView.setTextSize(20);
         layout.addView(emptyView);
 
         ListView listView = new ListView(this);
@@ -713,7 +727,7 @@ public class MainActivity extends Activity {
         });
 
         builder.setView(layout);
-        builder.setNegativeButton("Cancel", (dialog, which) -> {
+        builder.setPositiveButton("取消扫描", (dialog, which) -> {
             Log.d(TAG, "Scan cancelled by user");
             mService.stopLeScan();
             if (deviceSelectionDialog != null) {
@@ -724,6 +738,7 @@ public class MainActivity extends Activity {
 
         deviceSelectionDialog = builder.create();
         deviceSelectionDialog.show();
+        CarUi.styleDialog(deviceSelectionDialog);
     }
 
     private class DeviceListAdapter extends ArrayAdapter<ScannedDevice> {
