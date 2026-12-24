@@ -44,6 +44,8 @@ public class OverlayService extends Service {
     public static final String KEY_OPACITY = "overlay_opacity";
     public static final String KEY_CORNER_RADIUS = "overlay_corner_radius";
     public static final String KEY_ACTIVITY_MODE = "overlay_activity_mode";
+    /** 0 = auto scale by target display width; otherwise multiplier in percent (100..300). */
+    public static final String KEY_SCALE = "overlay_scale_percent";
     public static final String KEY_LAST_DISPLAY_ERROR = "overlay_last_display_error";
     public static final String ACTION_HIDE_ACTIVITY = "com.oxygenlost.notibridge.action.HIDE_ACTIVITY_OVERLAY";
     private static final String TAG = "OverlayService";
@@ -55,6 +57,7 @@ public class OverlayService extends Service {
     private static final int DEFAULT_HEIGHT = 0;  // 0 = WRAP_CONTENT
     private static final int DEFAULT_OPACITY = 95;       // 0..100 percent of inner card
     private static final int DEFAULT_CORNER_RADIUS = 16; // dp
+    private static final int DEFAULT_SCALE_PERCENT = 0;  // auto
 
     private WindowManager windowManager;
     private WindowManager activeWindowManager;
@@ -177,9 +180,19 @@ public class OverlayService extends Service {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt(KEY_CORNER_RADIUS, DEFAULT_CORNER_RADIUS);
     }
+
     public static void setCornerRadius(Context context, int v) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt(KEY_CORNER_RADIUS, Math.max(0, Math.min(48, v))).apply();
+    }
+
+    public static int getScalePercent(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt(KEY_SCALE, DEFAULT_SCALE_PERCENT);
+    }
+
+    public static void setScalePercent(Context context, int v) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SCALE, v).apply();
     }
     public static boolean isActivityMode(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -289,7 +302,8 @@ public class OverlayService extends Service {
             int alpha = (getOpacity(ctx) * 255 + 50) / 100;
             int color = (alpha << 24) | (base & 0x00FFFFFF);
             float radiusDp = getCornerRadius(ctx);
-            float radiusPx = radiusDp * ctx.getResources().getDisplayMetrics().density;
+            float radiusPx = radiusDp * ctx.getResources().getDisplayMetrics().density
+                    * Math.max(1f, computeScale(ctx) * 0.75f);
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
             bg.setCornerRadius(radiusPx);
@@ -313,6 +327,60 @@ public class OverlayService extends Service {
                     androidx.core.content.ContextCompat.getColor(ctx, R.color.overlay_close_tint),
                     android.graphics.PorterDuff.Mode.SRC_IN);
         }
+        applyOverlayScale(ctx, root);
+    }
+
+    /**
+     * Scale bubble typography and padding to the target display.
+     * A 12.3" 1920x720 car screen gets ~2x text/padding automatically so the
+     * notification is readable from the driver's seat; users can override with
+     * an explicit percentage in settings (0 = auto).
+     */
+    private static void applyOverlayScale(Context ctx, View root) {
+        if (root == null) return;
+        float scale = computeScale(ctx);
+        float density = ctx.getResources().getDisplayMetrics().density;
+
+        View card = findView(root, "overlay_card");
+        View divider = findView(root, "overlay_divider");
+        TextView titleView = findView(root, "overlay_title");
+        TextView messageView = findView(root, "overlay_message");
+        TextView categoryView = findView(root, "overlay_category");
+        ImageView closeBtn = findView(root, "overlay_close");
+
+        int pad = dpToPx(density, 14f * scale);
+        if (card != null) card.setPadding(pad, pad, pad, pad);
+        if (categoryView != null) categoryView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f * scale);
+        if (titleView != null) titleView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f * scale);
+        if (messageView != null) messageView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f * scale);
+        if (divider != null) {
+            android.view.ViewGroup.LayoutParams lp = divider.getLayoutParams();
+            if (lp != null) {
+                lp.height = Math.max(1, dpToPx(density, 1f * scale));
+                divider.setLayoutParams(lp);
+            }
+        }
+        if (closeBtn != null) {
+            int size = dpToPx(density, 28f * scale);
+            android.view.ViewGroup.LayoutParams lp = closeBtn.getLayoutParams();
+            if (lp != null) {
+                lp.width = size;
+                lp.height = size;
+                closeBtn.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private static float computeScale(Context ctx) {
+        int percent = getScalePercent(ctx);
+        if (percent > 0) return Math.max(0.5f, Math.min(3.0f, percent / 100f));
+        int widthPx = ctx.getResources().getDisplayMetrics().widthPixels;
+        // 1920px wide car cluster -> 2.0x; 1080px phone -> 1.125x
+        return Math.max(1.0f, Math.min(2.6f, widthPx / 960f));
+    }
+
+    private static int dpToPx(float density, float dp) {
+        return Math.max(1, (int) (dp * density + 0.5f));
     }
 
     private void applyOverlayTheme(View root) {
@@ -391,9 +459,12 @@ public class OverlayService extends Service {
 
         int w = getWidth(this);
         int h = getHeight(this);
-        // Guard against stale/too-small saved dimensions clipping title & message.
-        if (w > 0) w = Math.max(320, w);
-        if (h > 0) h = Math.max(120, h);
+        // Guard against stale/too-small saved dimensions on large car displays.
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int minW = Math.max(320, (int) (metrics.widthPixels * 0.28f));
+        int minH = Math.max(120, (int) (metrics.heightPixels * 0.20f));
+        if (w > 0) w = Math.max(minW, w);
+        if (h > 0) h = Math.max(minH, h);
         params = new WindowManager.LayoutParams(
                 w > 0 ? w : WindowManager.LayoutParams.WRAP_CONTENT,
                 h > 0 ? h : WindowManager.LayoutParams.WRAP_CONTENT,

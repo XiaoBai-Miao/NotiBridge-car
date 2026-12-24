@@ -156,6 +156,15 @@ public class OverlaySettingsDialog {
         radiusRow.addView(radiusInput);
         root.addView(radiusRow);
 
+        // ---- Bubble scale (auto by display width, or explicit %) ----
+        root.addView(label(activity,"气泡整体缩放 (%，0 = 按屏幕宽度自动放大；1920宽屏约 200%)"));
+        final EditText scaleInput = numberField(activity,
+                String.valueOf(OverlayService.getScalePercent(activity)));
+        scaleInput.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(scaleInput);
+
         String lastError = OverlayService.getLastDisplayError(activity);
         if (lastError != null && !lastError.isEmpty()) {
             root.addView(label(activity, "上次投放错误：" + lastError + "（可勾选上方 Activity 模式）"));
@@ -195,6 +204,7 @@ public class OverlaySettingsDialog {
             OverlayService.setDuration(activity, parseIntOrDefault(durInput.getText().toString(), 10));
             OverlayService.setOpacity(activity, parseIntOrDefault(opacityInput.getText().toString(), 95));
             OverlayService.setCornerRadius(activity, parseIntOrDefault(radiusInput.getText().toString(), 16));
+            OverlayService.setScalePercent(activity, parseIntOrDefault(scaleInput.getText().toString(), 0));
             OverlayService.showStickyPreview(activity);
         };
         final Runnable scheduleRefresh = () -> {
@@ -209,6 +219,25 @@ public class OverlaySettingsDialog {
         watch(durInput, scheduleRefresh);
         watch(opacityInput, scheduleRefresh);
         watch(radiusInput, scheduleRefresh);
+        watch(scaleInput, scheduleRefresh);
+
+        Button presetBtn = new Button(activity);
+        presetBtn.setText("一键适配 12.3寸 1920×720 车机屏");
+        presetBtn.setTextSize(17);
+        presetBtn.setMinHeight(60);
+        presetBtn.setOnClickListener(v -> {
+            displayIdInput.setText("-1");
+            xInput.setText("60");
+            yInput.setText("40");
+            wInput.setText("0");
+            hInput.setText("0");
+            scaleInput.setText("200");
+            opacityInput.setText("95");
+            radiusInput.setText("24");
+            refreshPreview.run();
+            Toast.makeText(activity, "已应用 1920×720 车机大屏预设", Toast.LENGTH_SHORT).show();
+        });
+        root.addView(presetBtn);
         activityMode.setOnCheckedChangeListener((buttonView, isChecked) -> scheduleRefresh.run());
 
         final boolean[] timedPreviewRequested = {false};
